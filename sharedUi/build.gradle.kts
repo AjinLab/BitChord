@@ -37,6 +37,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+composeCompiler {
+    stabilityConfigurationFiles.add(
+        rootProject.layout.projectDirectory.file("compose-stability.conf")
+    )
+    if (project.findProperty("enableComposeCompilerReports") == "true") {
+        reportsDestination = layout.buildDirectory.dir("compose_compiler")
+        metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    }
+}
+
 kotlin {
     androidTarget {
         compilerOptions {
