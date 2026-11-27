@@ -150,6 +150,11 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
             CoroutineScope(Dispatchers.IO).launch { Innertube.ensureSessionScope() }
         }
         AppSettings.init(this, authStore)
+        // The offline library index is JSON decoding that grows with what the
+        // listener has saved. Start it now, while the rest of startup runs, and
+        // join it at the point its consumers expect it to be ready.
+        val downloadIndex = java.util.concurrent.FutureTask<Unit> { Downloads.init(this) }
+        thread(name = "download-index-init") { downloadIndex.run() }
         // After AppSettings: fetches Automix's models as soon as Automix is on,
         // rather than waiting for the first song it would mix.
         com.music.bitchord.playback.smart.AutomixModels.install(this)
@@ -173,8 +178,10 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // snapshot below is turned back into queue items.
         OriginalVersion.init(this)
         // What's already saved to Downloads, so the song menu can say so
-        // without a media-store query per row.
-        Downloads.init(this)
+        // without a media-store query per row. The worker above normally has
+        // this finished already; joining is the boundary that keeps a half-read
+        // index from reaching the activity.
+        downloadIndex.get()
         // After both of the things a check reads: the setting and the record.
         PlaylistSync.init(this)
         // Before anything could run a scheduled backup: its worker reads the
