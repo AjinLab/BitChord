@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Trace
 import com.music.bitchord.data.DebugLog as Log
 import androidx.core.content.ContextCompat
 import com.music.bitchord.data.innertube.StreamResolver
@@ -116,6 +117,9 @@ object Downloads {
 
     private val _savedMetadata = MutableStateFlow<Map<String, SavedSongMetadata>>(emptyMap())
 
+    /** Read-only view for the benchmark probe's data-parity snapshot. */
+    internal val savedMetadata: StateFlow<Map<String, SavedSongMetadata>> = _savedMetadata.asStateFlow()
+
     private val _collections = MutableStateFlow<Map<String, SavedCollection>>(emptyMap())
 
     /**
@@ -148,16 +152,36 @@ object Downloads {
     private val running = LinkedHashMap<String, Job?>()
 
     fun init(context: Context) {
-        prefs = context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
-        _saved.value = runCatching {
-            json.decodeFromString(serializer, prefs.getString(KEY_SAVED, null) ?: "{}")
-        }.getOrDefault(emptyMap())
-        _savedMetadata.value = runCatching {
-            json.decodeFromString(metadataSerializer, prefs.getString(KEY_SAVED_METADATA, null) ?: "{}")
-        }.getOrDefault(emptyMap())
-        _collections.value = runCatching {
-            json.decodeFromString(collectionSerializer, prefs.getString(KEY_SAVED_COLLECTIONS, null) ?: "{}")
-        }.getOrDefault(emptyMap())
+        Trace.beginSection("BitChord.Downloads.init")
+        try {
+            prefs = context.getSharedPreferences("bitchord_settings", Context.MODE_PRIVATE)
+            Trace.beginSection("BitChord.Downloads.saved")
+            try {
+                _saved.value = runCatching {
+                    json.decodeFromString(serializer, prefs.getString(KEY_SAVED, null) ?: "{}")
+                }.getOrDefault(emptyMap())
+            } finally {
+                Trace.endSection()
+            }
+            Trace.beginSection("BitChord.Downloads.metadata")
+            try {
+                _savedMetadata.value = runCatching {
+                    json.decodeFromString(metadataSerializer, prefs.getString(KEY_SAVED_METADATA, null) ?: "{}")
+                }.getOrDefault(emptyMap())
+            } finally {
+                Trace.endSection()
+            }
+            Trace.beginSection("BitChord.Downloads.collections")
+            try {
+                _collections.value = runCatching {
+                    json.decodeFromString(collectionSerializer, prefs.getString(KEY_SAVED_COLLECTIONS, null) ?: "{}")
+                }.getOrDefault(emptyMap())
+            } finally {
+                Trace.endSection()
+            }
+        } finally {
+            Trace.endSection()
+        }
     }
 
     // ---- Asking -------------------------------------------------------------

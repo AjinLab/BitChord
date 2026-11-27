@@ -109,6 +109,9 @@ android {
         // the same GitHub release, told apart by file name. See
         // AppUpdateChecker.apkAssetUrl.
         buildConfigField("String", "UPDATE_APK_PREFIX", "\"BitChord-\"")
+        // Only the benchmark build reports an explicit fully-drawn point to the
+        // startup macrobenchmark; ordinary builds keep the platform default.
+        buildConfigField("boolean", "BENCHMARK", "false")
     }
 
     splits {
@@ -212,6 +215,7 @@ android {
             signingConfig = signingConfigs.getByName("debug")
             applicationIdSuffix = ".benchmark"
             matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "BENCHMARK", "true")
         }
     }
     compileOptions {

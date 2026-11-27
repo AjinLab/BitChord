@@ -175,6 +175,24 @@ class BitChordApplication : Application(), SingletonImageLoader.Factory, Configu
         // What's already saved to Downloads, so the song menu can say so
         // without a media-store query per row.
         Downloads.init(this)
+        if (BuildConfig.BENCHMARK) {
+            // The probe records what it seeded. Reaching this boundary with a
+            // different count would mean a consumer could observe a partial
+            // index, which is the failure this change must not introduce.
+            val probe = getSharedPreferences("benchmark_probe", MODE_PRIVATE)
+            if (probe.contains("expectedSaved")) {
+                check(Downloads.saved.value.size == probe.getInt("expectedSaved", -1)) {
+                    "download index not ready at PlaylistSync boundary: " +
+                        "saved=${Downloads.saved.value.size}, expected=${probe.getInt("expectedSaved", -1)}"
+                }
+                check(Downloads.savedMetadata.value.size == probe.getInt("expectedMetadata", -1)) {
+                    "download metadata not ready at PlaylistSync boundary"
+                }
+                check(Downloads.collections.value.size == probe.getInt("expectedCollections", -1)) {
+                    "collection index not ready at PlaylistSync boundary"
+                }
+            }
+        }
         // After both of the things a check reads: the setting and the record.
         PlaylistSync.init(this)
         // Before anything could run a scheduled backup: its worker reads the

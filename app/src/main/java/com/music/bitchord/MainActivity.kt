@@ -107,6 +107,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -897,6 +898,21 @@ private fun BitChordApp(
     }
     val homeLoadingMore by viewModel.homeLoadingMore.collectAsStateWithLifecycle()
     val homeRecentlyPlayedLoading by viewModel.homeRecentlyPlayedLoading.collectAsStateWithLifecycle()
+    // Benchmark-only: report the first frame of a settled Home, after the
+    // activity has already drawn, so TTFD compares the same interactive state
+    // in the baseline and the candidate. No effect in ordinary builds.
+    if (BuildConfig.BENCHMARK) {
+        val hostActivity = context as? android.app.Activity
+        var benchmarkFullyDrawn by remember { mutableStateOf(false) }
+        LaunchedEffect(selectedTab, onboardingComplete) {
+            if (!benchmarkFullyDrawn && selectedTab == TAB_HOME && onboardingComplete) {
+                withFrameNanos { }
+                withFrameNanos { }
+                benchmarkFullyDrawn = true
+                hostActivity?.reportFullyDrawn()
+            }
+        }
+    }
     val topPicks by viewModel.topPicks.collectAsStateWithLifecycle()
     val topPicksLoading by viewModel.topPicksLoading.collectAsStateWithLifecycle()
 

@@ -35,6 +35,7 @@ val androidSdk: String? = file("local.properties")
 
 if (androidSdk != null && file(androidSdk).isDirectory) {
     include(":app")
+    include(":benchmark")
     include(":tv")
     include(":wearos")
 } else {
