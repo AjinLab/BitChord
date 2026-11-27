@@ -4,6 +4,7 @@ import com.music.bitchord.wear.WearBridge
 import android.content.Context
 import android.database.ContentObserver
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -353,6 +354,13 @@ private class CastAwareVolume(
  */
 private class MusicStreamVolume(private val context: Context) : SystemVolume {
     private val manager = context.getSystemService(AudioManager::class.java)
+
+    // Max steps for STREAM_MUSIC is constant per boot/device (typically 15 or
+    // 25); cache it so a refresh costs one Binder IPC instead of two.
+    private val maxSteps: Int by lazy {
+        manager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+    }
+
     private val _level = MutableStateFlow(read())
     override val level: StateFlow<Float> = _level.asStateFlow()
 
@@ -361,22 +369,41 @@ private class MusicStreamVolume(private val context: Context) : SystemVolume {
             Settings.System.CONTENT_URI,
             true,
             object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean) = refresh()
+                override fun onChange(selfChange: Boolean, uri: Uri?) {
+                    // Settings.System is a shared namespace: brightness, timeout,
+                    // rotation, haptics and the rest all arrive here too. Only a
+                    // music-volume row can change what the slider shows. A null
+                    // or parent URI is what some ROMs send instead of the key,
+                    // so keep those as a fallback.
+                    if (!isRelevantVolumeUri(uri)) return
+                    // No surface is collecting the bar; skip the AudioService
+                    // IPC entirely.
+                    if (_level.subscriptionCount.value == 0) return
+                    refresh()
+                }
             },
         )
     }
 
-    private fun max(): Int = manager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+    /** Whether [uri] can be a change to the music stream's volume. */
+    private fun isRelevantVolumeUri(uri: Uri?): Boolean {
+        if (uri == null || uri == Settings.System.CONTENT_URI) return true
+        val segment = uri.lastPathSegment ?: return true
+        if (segment.equals("system", ignoreCase = true)) return true
+        return segment.contains("volume_music", ignoreCase = true) ||
+            segment.contains("volume_bt", ignoreCase = true)
+    }
 
     private fun read(): Float =
-        (manager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat() / max()
+        (manager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0).toFloat() / maxSteps
 
     override fun set(level: Float) {
-        manager?.setStreamVolume(AudioManager.STREAM_MUSIC, (level * max()).roundToInt(), 0)
+        manager?.setStreamVolume(AudioManager.STREAM_MUSIC, (level * maxSteps).roundToInt(), 0)
     }
 
     override fun refresh() {
-        _level.value = read()
+        val next = read()
+        if (_level.value != next) _level.value = next
     }
 }
 
