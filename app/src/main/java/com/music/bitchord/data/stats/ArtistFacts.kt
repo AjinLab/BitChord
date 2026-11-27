@@ -28,6 +28,7 @@ import okhttp3.Request
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * What the Replay knows about an artist beyond their name: their picture, their
@@ -86,9 +87,17 @@ object ArtistFacts {
 
     private val requests = Channel<String>(Channel.UNLIMITED)
 
+    /** Coalesces lookup completions into a single pending disk write. */
+    private val saveSignals = Channel<Unit>(Channel.CONFLATED)
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private var dirty = false
+    private val dirty = AtomicBoolean(false)
+
+    private fun markDirty() {
+        dirty.set(true)
+        saveSignals.trySend(Unit)
+    }
 
     /**
      * Bumped whenever a lookup lands.
@@ -107,12 +116,15 @@ object ArtistFacts {
             load()
             worker()
         }
-        // Writes are on a timer rather than one per answer. The cache holds
-        // every artist ever played, so rewriting it after each lookup meant a
-        // few hundred kilobytes per artist during a backfill — for a file that
-        // is only read once, at launch.
+        // Writes are batched rather than one per answer. The cache holds every
+        // artist ever played, so rewriting it after each lookup meant a few
+        // hundred kilobytes per artist during a backfill — for a file that is
+        // only read once, at launch. This waits on the conflated signal channel,
+        // so an idle process has no timer waking it, and a burst still becomes
+        // one write after the debounce interval.
         scope.launch {
             while (true) {
+                saveSignals.receive()
                 delay(SAVE_INTERVAL_MS)
                 save()
             }
@@ -194,7 +206,7 @@ object ArtistFacts {
                     .onFailure { Log.w(TAG, "Genre lookup failed for $name", it) }
             }
             // Published straight away so an open Replay picks the answer up;
-            // the disk copy follows on its own timer, above.
+            // the disk copy follows after the debounce, above.
             _revision.value++
             delay(REQUEST_SPACING_MS)
         }
@@ -225,7 +237,7 @@ object ArtistFacts {
                 ?: entry.browseId,
             cardAt = System.currentTimeMillis(),
         )
-        dirty = true
+        markDirty()
     }
 
     private fun fetchGenres(name: String) {
@@ -253,7 +265,7 @@ object ArtistFacts {
 
         val entry = known[key(name)] ?: StoredArtist(key = key(name))
         known[key(name)] = entry.copy(genres = genres, genresAt = System.currentTimeMillis())
-        dirty = true
+        markDirty()
     }
 
     /**
@@ -292,16 +304,25 @@ object ArtistFacts {
     }
 
     private fun save() {
-        if (!ready || !dirty) return
-        dirty = false
+        if (!ready || !dirty.compareAndSet(true, false)) return
         runCatching {
             val stored = Stored(
                 artists = known.values
                     .sortedByDescending { maxOf(it.cardAt, it.genresAt) }
                     .take(MAX_ARTISTS),
             )
-            file.writeText(json.encodeToString(Stored.serializer(), stored))
-        }.onFailure { Log.w(TAG, "Could not write artist cache", it) }
+            // Write beside the target first, then rename over it, so a process
+            // death cannot leave a half-written artist cache behind.
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeText(json.encodeToString(Stored.serializer(), stored))
+            if (!tmp.renameTo(file)) {
+                file.writeText(tmp.readText())
+                tmp.delete()
+            }
+        }.onFailure {
+            dirty.set(true)
+            Log.w(TAG, "Could not write artist cache", it)
+        }
     }
 
     @Serializable
